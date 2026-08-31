@@ -3,18 +3,25 @@ package com.github.hoshinotented.com.github.hoshinotented.chaosi.check
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.VarId
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.ConcreteType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Expr
-import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.GlobalRef
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Ident
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.LocalRef
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRDetermineTree
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRValue
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.asPossibilities
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.isPrimitiveType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.isTypeDetermined
+import kala.collection.SeqView
+import kala.collection.immutable.ImmutableMap
 import kala.collection.immutable.ImmutableSeq
+import kala.collection.immutable.ImmutableSet
 import kala.collection.mutable.MutableList
+import kala.collection.mutable.MutableMap
+import kala.collection.mutable.MutableSet
 
 data class Judgement(val value: HIRValue, val type: HIRType)
 
-class TypeChecker(val context: LocalContext) {
+class TypeChecker(val global: GlobalContext, val context: LocalContext) {
   companion object {
     fun type(ty: ConcreteType): HIRType.Determined {
       return when (ty) {
@@ -32,7 +39,7 @@ class TypeChecker(val context: LocalContext) {
   
   fun inherit(expr: Expr, type: HIRType.Determined): HIRValue {
     return when (expr) {
-//      is Expr.App -> {}
+      is Expr.App -> checkOverride(expr.f, expr.args, type).value
       is Expr.Ref -> checkRef(expr, type).value
       else -> {
         val jdg = synthesize(expr)
@@ -47,28 +54,7 @@ class TypeChecker(val context: LocalContext) {
   
   fun synthesize(expr: Expr): Judgement {
     return when (expr) {
-      is Expr.App -> {
-        if (expr.f !is GlobalRef.Resolved) {
-          throw RuntimeException("unresolved")
-        }
-        
-        // TODO: do override resolve here, for now we only implement local override resolve
-        val head = expr.f.id
-        
-        val params = head.core.parameters
-        if (expr.args.size() != params.size()) {
-          throw Exception("Function argument size mismatch")
-        }
-        
-        val checked = expr.args.view()
-          .zip(params)
-          .map { (e, t) -> inherit(e, t.type) }
-          .toSeq()
-        
-        val value = HIRValue.Call(head, checked)
-        
-        Judgement(value, head.core.returnType)
-      }
+      is Expr.App -> checkOverride(expr.f, expr.args, null)
       is Expr.Ref -> checkRef(expr, null)
       is Expr.Tuple -> {
         val jdgs = expr.values.map {
@@ -164,5 +150,133 @@ class TypeChecker(val context: LocalContext) {
     }
     
     return Judgement(value, type)
+  }
+  
+  data class CheckedOverride(
+    val tree: HIRDetermineTree,
+    val types: ImmutableSet<HIRType.Determined>,
+  )
+  
+  private fun updateLocal(id: VarId, type: HIRType.Determined): TypeChecker {
+    val newCtx = LocalContext(MutableMap.from(context.context))
+    newCtx.update(id, type)
+    
+    return TypeChecker(global, newCtx)
+  }
+  
+  fun checkOverride(f: Ident, args: ImmutableSeq<Expr>, ret: HIRType.Determined?): Judgement {
+    val tree = global.get(f)!!    // already resolved
+    val result = doCheckOverride(tree, args.view(), ret)
+    return refineCheckedOverride(result)
+  }
+  
+  /**
+   * 将 [CheckedOverride] 转化为 [Judgement], 如果这个 [CheckedOverride] 中的
+   * [HIRDetermineTree] 是一条链, 并且其最终可能性只有 1 个函数, 那么转化为 [HIRValue.Call], 否则转化为 [HIRValue.UndeterminedCall]
+   */
+  fun refineCheckedOverride(co: CheckedOverride): Judgement {
+    val value = refineDetermineTree(co.tree)
+      ?: HIRValue.UndeterminedCall(co.tree)
+    
+    return Judgement(value, HIRType.Undetermined.of(co.types))
+  }
+  
+  fun refineDetermineTree(tree: HIRDetermineTree): HIRValue.Call? {
+    var tree = tree
+    val args = MutableList.create<HIRValue>()
+    
+    while (true) {
+      when (tree) {
+        is HIRDetermineTree.Determine -> {
+          if (tree.branches.sizeEquals(1)) {
+            args.append(tree.value)
+            tree = tree.branches.valuesView().any
+          } else {
+            return null
+          }
+        }
+        is HIRDetermineTree.Done -> break
+      }
+    }
+    
+    if (tree.fns.sizeEquals(1)) {
+      val f = tree.fns.any
+      return HIRValue.Call(f, args.toSeq())
+    } else {
+      return null
+    }
+  }
+  
+  /**
+   * 根据 [tree] 的 case:
+   * * 如果只有一个 case, 那么这个参数的类型是确定的, 直接进行 `check(args : T)`
+   * * 如果有多个 case, 那么类型参数不是确定的, 先进行 synth 在判断 case 是否满足参数.
+   *
+   * 该函数会更新 [LocalContext], 调用前需要对 LocalContext 进行复制并使用一个新的 TypeChecker.
+   *
+   * @param tree case tree, 其深度必须与 [args] 相等
+   */
+  fun doCheckOverride(tree: OverrideNode, args: SeqView<Expr>, ret: HIRType.Determined?): CheckedOverride {
+    when (tree) {
+      is OverrideNode.Done -> {
+        assert(args.isEmpty)
+        
+        val vars = if (ret != null) {
+          tree.possibilities.filter {
+            val actualType = it.returnType
+            TypeCompare.compare(actualType, ret)
+          }
+        } else {
+          tree.possibilities
+        }
+        
+        val ty = vars.map { it.returnType }
+        
+        return CheckedOverride(HIRDetermineTree.Done(vars), ty.toSet())
+      }
+      is OverrideNode.Case -> {
+        val branches = tree.branches
+        val arg = args.first
+        val remains = args.drop(1)
+        
+        // if branches has only one case, then do inherit instead of synthesize
+        if (branches.sizeEquals(1)) {
+          val ty = branches.keysView().any
+          val branch = branches.valuesView().any
+          val checkedArg = inherit(arg, ty)
+          
+          val restTree = doCheckOverride(branch, remains, ret)
+          val cases = ImmutableMap.of(ty, restTree.tree)
+          val tree = HIRDetermineTree.Determine(cases, checkedArg)
+          
+          return CheckedOverride(tree, restTree.types)
+        } else {
+          val checkedArg = synthesize(arg)
+          val cases = MutableMap.create<HIRType.Determined, HIRDetermineTree>()
+          val types = MutableSet.create<HIRType.Determined>()
+          
+          // TODO: always add `any` case, you need to solve the case that `checkedArg` is also `any`
+          for (case in checkedArg.type.asPossibilities()) {
+            val tree = branches.getOrNull(case)
+              // type mismatch: the argument has too many possibilities
+              ?: throw RuntimeException("Too many possibilities")
+            
+            val checker = if (checkedArg.value is HIRValue.Var) {
+              updateLocal(checkedArg.value.varId, case)
+            } else {
+              this
+            }
+            
+            // check remaining arguments with new checker
+            val jdg = checker.doCheckOverride(tree, remains, ret)
+            types.addAll(jdg.types)
+            cases[case] = jdg.tree
+          }
+          
+          val tree = HIRDetermineTree.Determine(cases.toImmutableMap(), checkedArg.value)
+          return CheckedOverride(tree, types.toSet())
+        }
+      }
+    }
   }
 }

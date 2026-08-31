@@ -1,5 +1,6 @@
 package com.github.hoshinotented.com.github.hoshinotented.chaosi.hir
 
+import kala.collection.immutable.ImmutableSeq
 import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.contract
 
@@ -20,5 +21,12 @@ fun isPrimitiveType(type: HIRType): Boolean {
   return when (type) {
     HIRType.Bool, HIRType.Empty, HIRType.Integer, HIRType.Unit, HIRType.String -> true
     else -> false
+  }
+}
+
+fun HIRType.asPossibilities(): ImmutableSeq<HIRType.Determined> {
+  return when (this) {
+    is HIRType.Determined -> ImmutableSeq.of(this)
+    is HIRType.Undetermined -> this.types.toSeq()
   }
 }

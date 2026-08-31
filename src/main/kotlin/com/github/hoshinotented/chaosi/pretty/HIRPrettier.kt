@@ -1,12 +1,15 @@
 package com.github.hoshinotented.com.github.hoshinotented.chaosi.pretty
 
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.FunId
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.VarId
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Ident
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIR
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRDetermineTree
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRFunction
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRParameter
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRValue
+import kala.collection.mutable.MutableList
 import org.aya.pretty.doc.Doc
 
 object HIRPrettier {
@@ -18,7 +21,11 @@ object HIRPrettier {
   val KW_SEP = Doc.symbol("|")
   val KW_IS = Doc.plain("isCollapseTo")
   val KW_UNDETERM = Doc.plain("Choose")
+  val KW_CASE = Doc.plain("case")
+  val KW_IS_CASE = Doc.plain("is")
   val KW_DEF = Doc.plain("def")
+  val LB = Doc.symbol("[")
+  val RB = Doc.symbol("]")
   
   fun pretty(hir: HIR): Doc {
     return when (hir) {
@@ -51,11 +58,47 @@ object HIRPrettier {
       is HIRValue.Tuple -> TODO()
       is HIRValue.Undetermined -> {
         val possibility = v.possibilities.map { pretty(it) }
-        val possibilityDoc = Doc.wrap(Doc.symbol("["), Doc.symbol("]"), Doc.commaList(possibility))
+        val possibilityDoc = Doc.wrap(LB, RB, Doc.commaList(possibility))
         Doc.cat(KW_UNDETERM, possibilityDoc)
       }
       HIRValue.Unit -> TODO()
       is HIRValue.Var -> pretty(v.varId)
+      is HIRValue.UndeterminedCall -> pretty(v.tree)
+    }
+  }
+  
+  fun pretty(case: HIRDetermineTree): Doc {
+    return when (case) {
+      is HIRDetermineTree.Done -> {
+        val pos = case.fns.map {
+          pretty(it.id)
+        }
+        
+        val posDoc = Doc.wrap(LB, RB, Doc.commaList(pos))
+        Doc.cat(KW_UNDETERM, posDoc)
+      }
+      is HIRDetermineTree.Determine -> {
+        // case expr {
+        //   is type0 -> {
+        //     ..
+        //   }
+        //   is type1 -> {
+        //     ..
+        //   }
+        // }
+        
+        val caseLine = Doc.sep(KW_CASE, pretty(case.value), Doc.symbol("{"))
+        val casesDoc = MutableList.create<Doc>()
+        
+        for ((ty, case) in case.branches) {
+          val isTypeLine = Doc.sep(KW_IS_CASE, pretty(ty), Doc.symbol("->"), Doc.symbol("{"))
+          val caseBody = pretty(case)
+          val wholeCaseDoc = Doc.vcat(isTypeLine, Doc.nest(2, caseBody), Doc.symbol("}"))
+          casesDoc.append(wholeCaseDoc)
+        }
+        
+        Doc.vcat(caseLine, Doc.nest(2, Doc.vcat(casesDoc)), Doc.symbol("}"))
+      }
     }
   }
   
@@ -87,6 +130,10 @@ object HIRPrettier {
     return Doc.plain("#${id.id}")
   }
   
+  fun pretty(id: FunId): Doc {
+    return Doc.plain("Fun#${id.id}")
+  }
+  
   fun pretty(p: HIRParameter): Doc {
     return Doc.sep(pretty(p.id), Doc.plain(p.name.str), KW_COLON, pretty(p.type))
   }
@@ -95,6 +142,7 @@ object HIRPrettier {
     val types = f.parameters.map { pretty(it) }
     val defLine = Doc.sep(
       KW_DEF,
+      pretty(f.ref.id),
       Doc.plain(f.ref.name.str),
       Doc.parened(Doc.commaList(types)),
       KW_COLON,

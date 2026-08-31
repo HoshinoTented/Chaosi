@@ -1,5 +1,6 @@
 package com.github.hoshinotented.com.github.hoshinotented.chaosi
 
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.check.GlobalContext
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Ident
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRBuiltin
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRGlobal
@@ -8,24 +9,27 @@ import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRValue
 import kala.collection.immutable.ImmutableSeq
 import kala.collection.mutable.MutableMap
+import kala.collection.mutable.MutableSet
 
-class Prelude(val pool: IdPool) {
-  val env: MutableMap<Ident, GlobalVar> = MutableMap.create()
+class Prelude(val idPool: IdPool, val fnPool: IdPool) {
+  val globalCtx = GlobalContext()
   
   private fun param(name: String, ty: HIRType.Determined): HIRParameter {
     return HIRParameter(
-      pool.next(),
+      VarId(idPool.next()),
       Ident(name),
       ty
     )
   }
   
-  val fnPrint = object : HIRBuiltin("print") {
+  fun nextFun(): FunId {
+    return FunId(fnPool.next())
+  }
+  
+  val fnPrint = object : HIRBuiltin("print", nextFun(), HIRType.Unit) {
     override val parameters: ImmutableSeq<HIRParameter> = ImmutableSeq.of(
       param("o", HIRType.Any)
     )
-    
-    override val returnType: HIRType.Determined = HIRType.Unit
     
     override fun call(args: ImmutableSeq<HIRValue>): HIRValue {
       assert(args.size() == 1)
@@ -36,14 +40,12 @@ class Prelude(val pool: IdPool) {
     }
   }
   
-  val fnIf = object : HIRBuiltin("if") {
+  val fnIf = object : HIRBuiltin("if", nextFun(), HIRType.Any) {
     override val parameters: ImmutableSeq<HIRParameter> = ImmutableSeq.of(
       param("b", HIRType.Bool),
       param("t", HIRType.Any),
       param("f", HIRType.Any),
     )
-    
-    override val returnType: HIRType.Determined = HIRType.Any
     
     override fun call(args: ImmutableSeq<HIRValue>): HIRValue {
       assert(args.size() == 3)
@@ -59,14 +61,30 @@ class Prelude(val pool: IdPool) {
     }
   }
   
-  private fun add(g: HIRGlobal) {
-    env[g.ref.name] = g.ref
+  val fnAdd = object : HIRBuiltin("add", nextFun(), HIRType.Integer) {
+    override val parameters: ImmutableSeq<HIRParameter> = ImmutableSeq.of(
+      param("a", HIRType.Integer),
+      param("b", HIRType.Integer),
+    )
+    
+    override fun call(args: ImmutableSeq<HIRValue>): HIRValue {
+      assert(args.size() == 2)
+      val a = args[0] as HIRValue.Integer
+      val b = args[1] as HIRValue.Integer
+      
+      return HIRValue.Integer(a.value + b.value)
+    }
   }
   
-  fun init(): MutableMap<Ident, GlobalVar> {
+  private fun add(g: HIRGlobal) {
+    globalCtx.add(g.parameters, g.ref)
+  }
+  
+  fun init(): MutableSet<Ident> {
     add(fnPrint)
     add(fnIf)
+    add(fnAdd)
     
-    return env
+    return globalCtx.resolveContext()
   }
 }

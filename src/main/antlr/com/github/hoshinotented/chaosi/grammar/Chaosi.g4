@@ -61,6 +61,6 @@ statement : stmt KW_SEMICOLON | expr;
 
 fnBody : statement*;
 
-fnDef : KW_DEF IDENT '(' param* ')' hasType? '{' fnBody '}';
+fnDef : KW_DEF IDENT '(' (param? | param (',' param)*) ')' hasType? '{' fnBody '}';
 
 program : fnDef*;

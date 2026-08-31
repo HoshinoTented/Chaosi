@@ -13,7 +13,7 @@ sealed interface Expr {
   data class Str(val value: String) : Expr
   
   data class Tuple(val values: ImmutableSeq<Expr>) : Expr
-  data class App(val f: GlobalRef, val args: ImmutableSeq<Expr>) : Expr
+  data class App(val f: Ident, val args: ImmutableSeq<Expr>) : Expr
   data class Ref(val ref: LocalRef) : Expr
   data class CheckType(val ref: LocalRef, val ty: ConcreteType) : Expr
 }
@@ -21,11 +21,6 @@ sealed interface Expr {
 sealed interface LocalRef {
   data class Raw(val ident: Ident) : LocalRef
   data class Resolved(val id: ImmutableSeq<VarId>) : LocalRef
-}
-
-sealed interface GlobalRef {
-  data class Raw(val ident: Ident) : GlobalRef
-  data class Resolved(val id: GlobalVar) : GlobalRef
 }
 
 sealed interface ConcreteType {

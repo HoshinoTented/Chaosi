@@ -1,8 +1,6 @@
 package com.github.hoshinotented.com.github.hoshinotented.chaosi.check
 
-import com.github.hoshinotented.com.github.hoshinotented.chaosi.GlobalVar
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Function
-import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Ident
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Statement
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIR
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRFunction
@@ -10,7 +8,7 @@ import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRParameter
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.hir.HIRType
 import kala.collection.mutable.MutableMap
 
-object StmtChecker {
+class StmtChecker(val global: GlobalContext = GlobalContext()) {
   fun check(fn: Function): HIRFunction {
     val params = fn.parameters.map {
       HIRParameter(
@@ -22,6 +20,9 @@ object StmtChecker {
     
     val ret = TypeChecker.type(fn.returnType)
     
+    fn.ref.returnType = ret
+    global.add(params, fn.ref)
+    
     val context = LocalContext(MutableMap.create())
     
     for (param in params) {
@@ -30,7 +31,7 @@ object StmtChecker {
     
     // check statement
     
-    val checker = TypeChecker(context)
+    val checker = TypeChecker(global, context)
     
     val body = fn.body.mapIndexed { i, stmt ->
       val isLast = fn.body.size() == i + 1

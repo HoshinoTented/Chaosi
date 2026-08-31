@@ -12,6 +12,13 @@ class LocalContext(val context: MutableMap<VarId, HIRType> = MutableMap.create()
     }
   }
   
+  fun update(id: VarId, type: HIRType) {
+    val exists = context.put(id, type)
+    if (! exists.isDefined) {
+      throw RuntimeException("Undefined variable: $id")
+    }
+  }
+  
   operator fun get(id: VarId): HIRType {
     return context[id]
   }

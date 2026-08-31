@@ -2,13 +2,13 @@ package com.github.hoshinotented.com.github.hoshinotented.chaosi.grammar
 
 import com.github.hoshinotented.chaosi.grammar.ChaosiLexer
 import com.github.hoshinotented.chaosi.grammar.ChaosiParser
+import com.github.hoshinotented.com.github.hoshinotented.chaosi.FunId
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.GlobalVar
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.IdPool
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.VarId
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.ConcreteType
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Expr
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Function
-import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.GlobalRef
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Ident
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.LocalRef
 import com.github.hoshinotented.com.github.hoshinotented.chaosi.concrete.Parameter
@@ -20,9 +20,14 @@ import org.antlr.v4.runtime.tree.TerminalNode
 
 class ChaosiProducer {
   val varPool: IdPool = IdPool()
+  val fnPool: IdPool = IdPool()
   
   fun nextVar(): VarId {
-    return varPool.next()
+    return VarId(varPool.next())
+  }
+  
+  fun nextFn(): FunId {
+    return FunId(fnPool.next())
   }
   
   fun parse(code: String): ImmutableSeq<Function> {
@@ -40,7 +45,7 @@ class ChaosiProducer {
   
   fun fnDef(ctx: ChaosiParser.FnDefContext): Function {
     val ident = ident(ctx.IDENT())
-    val fnId = GlobalVar(ident)
+    val fnId = GlobalVar(ident, nextFn())
     val params = ImmutableSeq.from(ctx.param().map { param(it) })
     val ret = ctx.hasType()?.let { hasType(it) } ?: ConcreteType.Top
     val body = ImmutableSeq.from(ctx.fnBody().statement().map { statement(it) })
@@ -149,7 +154,7 @@ class ChaosiProducer {
         
         // application
         val args = ImmutableSeq.from(ctx.args().expr().map { expr(it) })
-        return Expr.App(GlobalRef.Raw(ident), args)
+        return Expr.App(ident, args)
       }
       ctx.INT() != null -> {
         return Expr.Integer(integer(ctx.INT()))
